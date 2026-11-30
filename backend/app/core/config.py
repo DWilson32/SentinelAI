@@ -89,6 +89,11 @@ class Settings(BaseSettings):
     # the ones worth reading are exactly the ones nobody has opened. Capped per
     # sync because each investigation costs model calls: at roughly 4,000 tokens
     # the daily budget is about 37 of them.
+    # How often POST /api/monitor/tick actually syncs. The scheduler calls it more
+    # often than this (every 10 minutes keeps the free server from sleeping, so
+    # it answers inside a scheduler's timeout); calls in between return at once.
+    sync_interval_minutes: int = 30
+
     auto_investigate: bool = True
     auto_investigate_min_severity: str = "medium"
     auto_investigate_max_per_sync: int = 3

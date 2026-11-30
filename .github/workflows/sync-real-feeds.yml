@@ -1,5 +1,11 @@
 name: Sync real crisis feeds
 
+# A backup. The schedule is "every 30 minutes", but GitHub delays scheduled
+# workflows on quiet repositories and in practice ran this every 6-12 hours.
+# The primary trigger is an external scheduler calling the same endpoint every
+# 10 minutes. Both call /monitor/tick, which syncs only when one is due and
+# none is running, so the two never double up.
+
 on:
   schedule:
     - cron: "*/30 * * * *"
@@ -9,7 +15,7 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Render feed ingestion
+      - name: Ask the API to sync if one is due
         env:
           SENTINEL_ADMIN_KEY: ${{ secrets.SENTINEL_ADMIN_KEY }}
         run: |
@@ -17,20 +23,8 @@ jobs:
             echo "SENTINEL_ADMIN_KEY repository secret is not set." >&2
             exit 1
           fi
-          curl --fail --show-error --silent \
+          # The free server may be asleep; waking it can take up to a minute.
+          curl --fail --show-error --silent --max-time 120 \
             --request POST \
             --header "X-API-Key: $SENTINEL_ADMIN_KEY" \
-            https://sentinel-ai-api.onrender.com/api/incidents/ingest/real
-
-      # Investigating what the sync turned up and delivering alerts is a separate
-      # call, so storing reports does not wait on model calls or someone else's
-      # endpoint. It works from derived state, so a missed run costs nothing: the
-      # next one picks up whatever is still outstanding.
-      - name: Investigate and alert on what it found
-        env:
-          SENTINEL_ADMIN_KEY: ${{ secrets.SENTINEL_ADMIN_KEY }}
-        run: |
-          curl --fail --show-error --silent \
-            --request POST \
-            --header "X-API-Key: $SENTINEL_ADMIN_KEY" \
-            https://sentinel-ai-api.onrender.com/api/monitor/follow-up
+            https://sentinel-ai-api.onrender.com/api/monitor/tick

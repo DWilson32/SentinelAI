@@ -134,6 +134,7 @@ CI builds both stages on every push and checks that the runtime image serves `/h
 | GET | `/api/alerts` | Alerts raised, newest first, with delivery state |
 | POST | `/api/alerts/{id}/acknowledge` | Mark an alert as seen |
 | POST | `/api/monitor/follow-up` | Investigate and alert on active incidents (idempotent) |
+| POST | `/api/monitor/tick` | Sync and follow up in the background if due; answers at once (for schedulers) |
 | GET | `/api/analytics/overview` | Dashboard metrics |
 
 ## Ingestion
@@ -303,9 +304,21 @@ POST /api/incidents/ingest/real   store the reports, return
 POST /api/monitor/follow-up       investigate what warrants it, alert on it
 ```
 
-The scheduled workflow makes both calls. The follow-up works from **derived state** rather than a queue: what needs investigating is "active, severe, no investigation on file", and what needs alerting is the same question asked of the alerts table. So it is idempotent, repeating it does nothing the first call already did, and a missed run costs nothing — the next one picks up whatever is outstanding.
+A scheduler triggers both through `POST /api/monitor/tick` (see Scheduling below). The follow-up works from **derived state** rather than a queue: what needs investigating is "active, severe, no investigation on file", and what needs alerting is the same question asked of the alerts table. So it is idempotent, repeating it does nothing the first call already did, and a missed run costs nothing — the next one picks up whatever is outstanding.
 
 It is also the seam a separate worker would take: the follow-up already has its own entry point and its own trigger, so moving it off the web process is a deployment change rather than a code change. It is not one today because free services share a single monthly instance-hour pool, and exceeding it suspends every service in the account — including the dashboard a worker would feed.
+
+### Scheduling
+
+GitHub's scheduled workflow was meant to sync every 30 minutes. In practice it ran every 6-12 hours (median 8.6 in late November 2026), because GitHub delays schedules on quiet repositories, and the dashboard spent most of each day reading "stalled".
+
+An external scheduler keeps time, but cron-job.org's free plan gives up on a request after 30 seconds, and a sync takes about 35 plus up to a minute for the free server to wake. So `POST /api/monitor/tick` answers at once and runs the sync and follow-up after the response:
+
+- **202** when it started a sync; **200** when one was not due (fewer than `SYNC_INTERVAL_MINUTES`, 30, since the last) or is already running.
+- "Due" is read from the last recorded feed attempt in the database, so it survives restarts and every caller shares it.
+- An in-process lock stops two syncs overlapping.
+
+The external scheduler calls it every **10 minutes**: a sync runs every third call, and the calls in between keep the free server from sleeping, so it always answers inside the scheduler's timeout. One always-awake service uses about 744 of the free plan's 750 monthly instance hours. GitHub's workflow calls the same endpoint as a backup.
 
 ### Unprompted investigation
 

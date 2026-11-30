@@ -1,5 +1,5 @@
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -20,7 +20,7 @@ from app.services.analytics_service import analytics_service
 from app.services.feed_status_service import feed_status_service
 from app.services.ingestion_service import ingestion_service
 from app.services.incident_service import incident_service
-from app.services.monitor_service import FollowUp, monitor_service
+from app.services.monitor_service import FollowUp, Tick, monitor_service
 from app.services.rag_index_service import rag_index_service
 from app.services.rag_service import rag_service
 from app.services.report_service import report_service
@@ -152,6 +152,23 @@ def generate_report(incident_id: str, db: Session = Depends(get_db)) -> ReportCr
 @router.get("/analytics/overview", response_model=AnalyticsOverview)
 def analytics_overview(db: Session = Depends(get_db)) -> AnalyticsOverview:
     return analytics_service.get_overview(db)
+
+
+@router.post("/monitor/tick", response_model=Tick, status_code=202, dependencies=admin_only)
+def tick(background_tasks: BackgroundTasks, response: Response, db: Session = Depends(get_db)) -> Tick:
+    """Sync and follow up if due, without waiting for it.
+
+    For an external scheduler: it answers in well under a second, so a
+    30-second timeout never cuts it off, and calling it more often than the
+    sync interval only keeps the server awake. 202 when a sync was started,
+    200 when it was not due or one was already running.
+    """
+    result = monitor_service.tick(db)
+    if result.started:
+        background_tasks.add_task(monitor_service.run_cycle)
+    else:
+        response.status_code = 200
+    return result
 
 
 @router.post("/monitor/follow-up", response_model=FollowUp, dependencies=admin_only)
