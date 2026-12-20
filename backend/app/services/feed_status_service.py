@@ -16,10 +16,11 @@ FEEDS: dict[str, str] = {
     "reliefweb": "ReliefWeb reports",
 }
 
-# The scheduled sync is nominally every 30 minutes but GitHub throttles it to
-# roughly every 2-3 hours. Six hours without any attempt means it has stopped,
-# not that it is running slowly — the failure that once went unnoticed for a week.
-STALE_AFTER = timedelta(hours=6)
+# An external scheduler starts a sync every 30 minutes (see /api/monitor/tick).
+# An hour without any attempt means two runs in a row were missed: the scheduler
+# has stopped, which once went unnoticed for a week. GitHub's backup tick only
+# arrives every few hours, so it does not hide that.
+STALE_AFTER = timedelta(hours=1)
 
 # GDELT rate-limits intermittently: in testing it returned 429 to requests
 # spaced well beyond its stated "one every 5 seconds" limit, and every call,
